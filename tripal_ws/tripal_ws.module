@@ -1,0 +1,92 @@
+<?php
+
+/**
+ * @file
+ * Primary module hooks for Tripal Webservices module.
+ */
+
+/**
+ * Add a LINK to the page's 'head' section specifying the location
+ * of Tripal's Webservices, as documented by the WC3 Hydra documentation
+ */
+function tripal_ws_page_attachments(array &$attachments) {
+  global $base_url;
+  $api_url = $base_url . '/web-services/';
+
+  // Get vocabulary for Hydra
+  $vocab = tripal_get_vocabulary_details('hydra');
+  if (is_array($vocab)) {
+    $attachments['#attached']['html_head_link'][] = [
+      [
+        'rel' => $vocab['sw_url'] . 'apiDocumentation',
+        'href' => $api_url . '/doc/v0.1',
+        // Add other attributes as needed.
+      ],
+      TRUE,
+    ];
+  }
+  else {
+    $attachments['#attached']['html_head_link'][] = [
+      [
+        'rel' => 'test',
+        'href' => $api_url
+      ]
+    ];
+  }
+}
+
+/**
+ * Implements hook_jsonapi_response_alter().
+ *
+ * Detects Tripal entity content in the JSON:API response and delegates to
+ * JsonLdBuilder to transform the payload into a JSON-LD document.
+ */
+function tripal_ws_jsonapi_response_alter(array &$jsonapi_response, \Symfony\Component\HttpFoundation\Response $response) {
+  $bundle = _tripal_ws_detect_bundle($jsonapi_response);
+  if ($bundle === NULL) {
+    return;
+  }
+
+  /** @var \Drupal\tripal_ws\Service\JsonLdBuilder $builder */
+  $builder = \Drupal::service('tripal_ws.jsonld_builder');
+  $builder->transformResponse($jsonapi_response, $bundle);
+}
+
+/**
+ * Detects the Tripal entity bundle from a decoded JSON:API response array.
+ *
+ * Inspects the 'data' key for a 'type' value of the form
+ * "tripal_entity--{bundle}" and returns the bundle machine name.  Works for
+ * both single-resource and collection responses.
+ *
+ * @param array $response
+ *   Decoded JSON:API response array.
+ *
+ * @return string|null
+ *   The bundle machine name (e.g. 'organism'), or NULL if not Tripal content.
+ */
+function _tripal_ws_detect_bundle(array $response): ?string {
+  $data = $response['data'] ?? NULL;
+  if ($data === NULL) {
+    return NULL;
+  }
+
+  // Single resource object.
+  if (isset($data['type']) && is_string($data['type'])) {
+    $type = $data['type'];
+  }
+  // Collection — inspect the first item.
+  elseif (is_array($data) && !empty($data) && isset($data[0]['type'])) {
+    $type = $data[0]['type'];
+  }
+  else {
+    return NULL;
+  }
+
+  $prefix = 'tripal_entity--';
+  if (str_starts_with($type, $prefix)) {
+    return substr($type, strlen($prefix));
+  }
+
+  return NULL;
+}
